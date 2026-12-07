@@ -1,0 +1,142 @@
+name: "Sync Upstream (cjpais/Handy)"
+
+on:
+  schedule:
+    # Run daily at 06:00 UTC
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    outputs:
+      updated: ${{ steps.merge.outputs.updated }}
+    steps:
+      - name: Checkout fork main
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: main
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Fetch upstream and attempt merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream https://github.com/cjpais/Handy.git
+          git fetch upstream main
+
+          AHEAD_COUNT=$(git rev-list --count HEAD..upstream/main)
+          if [ "$AHEAD_COUNT" -eq 0 ]; then
+            echo "Already up to date with upstream/main."
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          UPSTREAM_SHA=$(git rev-parse --short upstream/main)
+          echo "Found $AHEAD_COUNT new upstream commit(s) up to $UPSTREAM_SHA."
+
+          # Merge without committing so we can preserve fork workflows and verify
+          # all non-admin macOS invariants before pushing.
+          if ! git merge --no-commit --no-ff upstream/main; then
+            CONFLICTS=$(git diff --name-only --diff-filter=U || true)
+            git merge --abort || true
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+
+            TITLE="Upstream sync conflict with cjpais/Handy ($UPSTREAM_SHA)"
+            BODY=$(cat <<EOF
+          Automatic sync with \`cjpais/Handy\` (\`$UPSTREAM_SHA\`, $AHEAD_COUNT commit(s) ahead) hit merge conflicts and was aborted to keep \`main\` intact.
+
+          ### Conflicting files
+          \`\`\`
+          $CONFLICTS
+          \`\`\`
+
+          ### How to resolve locally
+          \`\`\`bash
+          git fetch upstream main
+          git merge upstream/main
+          # Resolve conflicts while keeping non-admin macOS behavior
+          bash scripts/verify-non-admin-macos.sh
+          git push origin main
+          \`\`\`
+
+          Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EOF
+            )
+
+            EXISTING=$(gh issue list --state open --search "Upstream sync conflict with cjpais/Handy in:title" --json number --jq '.[0].number // empty')
+            if [ -n "$EXISTING" ]; then
+              gh issue comment "$EXISTING" --body "$BODY"
+            else
+              gh issue create --title "$TITLE" --body "$BODY"
+            fi
+            exit 0
+          fi
+
+          # Keep this fork's .github/workflows intact (and allow GITHUB_TOKEN to push
+          # without needing the `workflow` PAT scope).
+          git checkout HEAD -- .github/workflows/
+          git clean -fd .github/workflows/
+
+          # Verify non-admin macOS invariants and frontend build before committing.
+          if ! bash scripts/verify-non-admin-macos.sh; then
+            git merge --abort || git reset --hard HEAD
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            gh issue create \
+              --title "Upstream sync blocked: non-admin macOS check failed ($UPSTREAM_SHA)" \
+              --body "Merging \`cjpais/Handy@$UPSTREAM_SHA\` broke one or more non-admin macOS invariants in \`scripts/verify-non-admin-macos.sh\`. The merge was aborted. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            exit 0
+          fi
+
+          bun install --frozen-lockfile || bun install
+          if ! bun run build; then
+            git merge --abort || git reset --hard HEAD
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            gh issue create \
+              --title "Upstream sync blocked: frontend build failed ($UPSTREAM_SHA)" \
+              --body "Merging \`cjpais/Handy@$UPSTREAM_SHA\` broke \`bun run build\`. The merge was aborted. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            exit 0
+          fi
+
+          git commit -m "chore: sync upstream cjpais/Handy ($UPSTREAM_SHA)"
+          git push origin main
+          echo "updated=true" >> "$GITHUB_OUTPUT"
+
+  build-macos:
+    needs: sync
+    if: needs.sync.outputs.updated == 'true'
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: "macos-26"
+            args: "--target aarch64-apple-darwin"
+            target: "aarch64-apple-darwin"
+          - platform: "macos-latest"
+            args: "--target x86_64-apple-darwin"
+            target: "x86_64-apple-darwin"
+    uses: ./.github/workflows/build.yml
+    with:
+      platform: ${{ matrix.platform }}
+      target: ${{ matrix.target }}
+      build-args: ${{ matrix.args }}
+      upload-artifacts: true
+      sign-binaries: false

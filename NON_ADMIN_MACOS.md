@@ -41,3 +41,12 @@ bun run tauri build
 mkdir -p ~/Applications
 cp -R src-tauri/target/release/bundle/macos/Handy.app ~/Applications/
 ```
+
+## Automatic Upstream Sync
+
+The [Sync Upstream](.github/workflows/sync-upstream.yml) workflow runs daily at 06:00 UTC (and can be triggered manually via **Actions → Sync Upstream → Run workflow**):
+
+- Merges new commits from `cjpais/Handy` `main` while keeping this fork's `.github/workflows/`.
+- Runs `scripts/verify-non-admin-macos.sh` and `bun run build` before committing to ensure no Accessibility permission prompts or synthetic-paste regressions were introduced.
+- Automatically builds fresh unsigned macOS `.app` artifacts whenever new upstream commits are merged.
+- If a merge conflict or guardrail check fails, it aborts cleanly and opens a GitHub Issue with the exact conflicting files and resolution steps.
