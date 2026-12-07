@@ -12,12 +12,12 @@ concurrency:
 jobs:
   build:
     permissions:
-      contents: read
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: "macos-15"
+          - platform: "macos-26"
             args: "--target aarch64-apple-darwin"
             target: "aarch64-apple-darwin"
           - platform: "macos-latest"
