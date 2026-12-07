@@ -60,6 +60,7 @@ fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Result<(), Str
         .map_err(|e| format!("Failed to write to clipboard: {}", e))
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn finish_clipboard_paste(
     paste_result: Result<(), String>,
     paste_delay_after_ms: u64,
@@ -71,6 +72,7 @@ fn finish_clipboard_paste(
 }
 
 /// Pastes text using the clipboard: saves current content, writes text, sends paste keystroke, restores clipboard.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn paste_via_clipboard(
     text: &str,
     app_handle: &AppHandle,
@@ -812,6 +814,7 @@ fn paste_via_external_script(text: &str, script_path: &str) -> Result<(), String
 }
 
 /// Types text directly by simulating individual key presses.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn paste_direct(
     text: &str,
     app_handle: &AppHandle,
@@ -875,7 +878,16 @@ pub(crate) fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Res
 }
 
 fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool {
-    auto_submit && paste_method != PasteMethod::None
+    // Non-admin macOS fork: never inject Return/Enter keystrokes via Enigo.
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (auto_submit, paste_method);
+        return false;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        auto_submit && paste_method != PasteMethod::None
+    }
 }
 
 /// What [`paste`] did with the text.
@@ -944,6 +956,19 @@ fn paste_as_configured(
         PasteMethod::None => {
             info!("PasteMethod::None selected - skipping paste action");
         }
+        #[cfg(target_os = "macos")]
+        PasteMethod::Direct
+        | PasteMethod::CtrlV
+        | PasteMethod::CtrlShiftV
+        | PasteMethod::ShiftInsert => {
+            info!(
+                "Non-admin macOS build: copying transcription to clipboard instead of simulating keystrokes ({:?})",
+                paste_method
+            );
+            write_text_to_clipboard(&app_handle, &text)?;
+            return Ok(());
+        }
+        #[cfg(not(target_os = "macos"))]
         PasteMethod::Direct => {
             paste_direct(
                 &text,
@@ -952,13 +977,14 @@ fn paste_as_configured(
                 settings.typing_tool,
             )?;
         }
+        #[cfg(not(target_os = "macos"))]
         PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => {
             // Debug-gated receipt-sequenced paste (#502): restore the clipboard
             // after the target actually reads the transcript, not on a timer.
             // On success it fully handles the paste (including auto-submit and
             // clipboard handling) asynchronously; on failure fall through to
             // the legacy path untouched.
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            #[cfg(target_os = "windows")]
             if settings.reliable_paste {
                 // Runs entirely on the main thread, as it requires.
                 let (text, app) = (text.clone(), app_handle.clone());
@@ -1132,12 +1158,22 @@ e.g. 28:1 28:0 means pressing on the Enter button on a standard US keyboard.
         assert!(!should_send_auto_submit(true, PasteMethod::None));
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn auto_submit_runs_for_active_paste_methods() {
         assert!(should_send_auto_submit(true, PasteMethod::CtrlV));
         assert!(should_send_auto_submit(true, PasteMethod::Direct));
         assert!(should_send_auto_submit(true, PasteMethod::CtrlShiftV));
         assert!(should_send_auto_submit(true, PasteMethod::ShiftInsert));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn auto_submit_is_disabled_on_non_admin_macos() {
+        assert!(!should_send_auto_submit(true, PasteMethod::CtrlV));
+        assert!(!should_send_auto_submit(true, PasteMethod::Direct));
+        assert!(!should_send_auto_submit(true, PasteMethod::CtrlShiftV));
+        assert!(!should_send_auto_submit(true, PasteMethod::ShiftInsert));
     }
 
     #[test]

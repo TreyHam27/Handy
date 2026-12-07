@@ -1,10 +1,8 @@
 import React, { useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
-import { relaunch } from "@tauri-apps/plugin-process";
-import { Keyboard, Mic } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Mic } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { Spinner } from "../../ui/Spinner";
-import { TextLink } from "../../ui/TextLink";
 import { DoneMark } from "../../shared/DoneMark";
 import { OnboardingShell, ScreenHeader, ScreenMain } from "../OnboardingShell";
 import { useOnboardingStore } from "../onboardingStore";
@@ -87,7 +85,7 @@ interface PermissionsProps {
   onContinue: () => void;
 }
 
-/** Screen 2: microphone, plus Accessibility on macOS, granted in order. */
+/** Screen 2: microphone permission (Accessibility is not required in this non-admin build). */
 export const Permissions: React.FC<PermissionsProps> = ({
   permissions,
   progress,
@@ -95,11 +93,9 @@ export const Permissions: React.FC<PermissionsProps> = ({
   onContinue,
 }) => {
   const { t } = useTranslation();
-  const { welcomeBack, preview, set } = useOnboardingStore();
+  const { welcomeBack, set } = useOnboardingStore();
   const isMac = permissions.platform === "macos";
-  const rows = isMac
-    ? (["microphone", "accessibility"] as const)
-    : (["microphone"] as const);
+  const rows = ["microphone"] as const;
   const next = rows.find((r) => permissions[r] !== "granted");
   // Asking for the microphone opens the OS settings on Windows, and on macOS
   // once it has asked: then the row says what to turn on there.
@@ -110,24 +106,12 @@ export const Permissions: React.FC<PermissionsProps> = ({
       : "onboarding.permissions.turnOnWindows",
   );
 
-  const relaunchHandy = async () => {
-    if (preview) return;
-    set({ step: "permissions", welcomeBack: true });
-    await relaunch();
-  };
-
   return (
     <OnboardingShell
       progress={progress}
       onBack={onBack}
       hint={
-        permissions.allGranted
-          ? ""
-          : t(
-              isMac
-                ? "onboarding.permissions.hintBoth"
-                : "onboarding.permissions.hintMicrophone",
-            )
+        permissions.allGranted ? "" : t("onboarding.permissions.hintMicrophone")
       }
       primary={
         <Button
@@ -154,16 +138,8 @@ export const Permissions: React.FC<PermissionsProps> = ({
                 </div>
               )
             }
-            title={t(
-              isMac
-                ? "onboarding.permissions.titleMac"
-                : "onboarding.permissions.titleWindows",
-            )}
-            sub={t(
-              isMac
-                ? "onboarding.permissions.subtitleMac"
-                : "onboarding.permissions.subtitleWindows",
-            )}
+            title={t("onboarding.permissions.titleWindows")}
+            sub={t("onboarding.permissions.subtitleWindows")}
           />
         }
       >
@@ -185,31 +161,7 @@ export const Permissions: React.FC<PermissionsProps> = ({
               permissions.requestMicrophone();
             }}
           />
-          {isMac && (
-            <PermissionRow
-              icon={<Keyboard size={20} aria-hidden="true" />}
-              title={t("onboarding.permissions.accessibility.name")}
-              why={t("onboarding.permissions.accessibility.why")}
-              status={permissions.accessibility}
-              next={next === "accessibility"}
-              action={t("onboarding.permissions.allow")}
-              instruction={turnOn}
-              onRequest={permissions.requestAccessibility}
-            />
-          )}
         </div>
-        <p
-          className={`mt-[18px] mb-0 text-small text-ink-3 ${
-            isMac && permissions.accessibility === "granted"
-              ? "visible"
-              : "invisible"
-          }`}
-        >
-          <Trans
-            i18nKey="onboarding.permissions.relaunch"
-            components={{ relaunch: <TextLink onClick={relaunchHandy} /> }}
-          />
-        </p>
       </ScreenMain>
     </OnboardingShell>
   );

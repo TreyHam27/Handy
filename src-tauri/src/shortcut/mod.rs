@@ -40,6 +40,20 @@ pub fn init_shortcuts(app: &AppHandle) {
         KeyboardImplementation::Tauri => {
             tauri_impl::init_shortcuts(app);
         }
+        #[cfg(target_os = "macos")]
+        KeyboardImplementation::HandyKeys => {
+            // Non-admin macOS fork: HandyKeys uses CGEventTap, which requires
+            // Accessibility / Input Monitoring permissions. Automatically migrate
+            // existing configs to Tauri's Carbon global shortcuts instead.
+            info!(
+                "Non-admin macOS build: migrating keyboard_implementation from HandyKeys to Tauri"
+            );
+            let mut settings = settings::get_settings(app);
+            settings.keyboard_implementation = KeyboardImplementation::Tauri;
+            settings::write_settings(app, settings);
+            let _ = register_all_shortcuts_for_implementation(app, KeyboardImplementation::Tauri);
+        }
+        #[cfg(not(target_os = "macos"))]
         KeyboardImplementation::HandyKeys => {
             if let Err(e) = handy_keys::init_shortcuts(app) {
                 error!("Failed to initialize handy-keys shortcuts: {}", e);
@@ -362,6 +376,14 @@ pub fn change_keyboard_implementation_setting(
     let current_settings = settings::get_settings(&app);
     let current_impl = current_settings.keyboard_implementation;
     let new_impl = parse_keyboard_implementation(&implementation);
+
+    #[cfg(target_os = "macos")]
+    if new_impl == KeyboardImplementation::HandyKeys {
+        return Err(
+            "Handy Keys is disabled in this non-admin macOS build because it requires Accessibility permissions. Use Tauri global shortcuts instead."
+                .to_string(),
+        );
+    }
 
     // If same implementation, nothing to do
     if current_impl == new_impl {

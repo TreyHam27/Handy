@@ -185,12 +185,22 @@ pub enum ShortcutActivation {
     HoldOrToggle,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipboardHandling {
-    #[default]
     DontModify,
     CopyToClipboard,
+}
+
+impl Default for ClipboardHandling {
+    fn default() -> Self {
+        // Non-admin macOS fork: default to copying transcriptions to the clipboard
+        // since synthetic Cmd+V pasting is disabled to avoid Accessibility prompts.
+        #[cfg(target_os = "macos")]
+        return ClipboardHandling::CopyToClipboard;
+        #[cfg(not(target_os = "macos"))]
+        return ClipboardHandling::DontModify;
+    }
 }
 
 /// Script applied to Mandarin and Cantonese output. Traditional carries its region
@@ -240,22 +250,27 @@ pub enum KeyboardImplementation {
 
 impl Default for KeyboardImplementation {
     fn default() -> Self {
-        #[cfg(target_os = "linux")]
+        // Non-admin macOS fork: use Tauri's Carbon global shortcuts instead of
+        // HandyKeys (CGEventTap), which requires Accessibility / Input Monitoring.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         return KeyboardImplementation::Tauri;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         return KeyboardImplementation::HandyKeys;
     }
 }
 
 impl Default for PasteMethod {
     fn default() -> Self {
-        // Default to CtrlV for macOS and Windows. On Linux, Shift+Insert pastes in
-        // terminals and GUI apps alike (Handy also puts the text on the primary
-        // selection, which terminals read), and unlike Direct typing it doesn't
-        // depend on the keyboard layout.
+        // Non-admin macOS fork: default to PasteMethod::None (copy-only via
+        // ClipboardHandling::CopyToClipboard) so no Accessibility permission is required.
+        #[cfg(target_os = "macos")]
+        return PasteMethod::None;
+        // On Linux, Shift+Insert pastes in terminals and GUI apps alike (Handy also
+        // puts the text on the primary selection, which terminals read), and unlike
+        // Direct typing it doesn't depend on the keyboard layout.
         #[cfg(target_os = "linux")]
         return PasteMethod::ShiftInsert;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         return PasteMethod::CtrlV;
     }
 }
@@ -605,7 +620,9 @@ fn default_autostart_enabled() -> bool {
 }
 
 fn default_update_checks_enabled() -> bool {
-    true
+    // Non-admin macOS fork: disable upstream auto-update checks by default so
+    // upstream releases do not overwrite this fork.
+    !cfg!(target_os = "macos")
 }
 
 fn default_show_whats_new_on_update() -> bool {

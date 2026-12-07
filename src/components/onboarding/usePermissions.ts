@@ -3,9 +3,7 @@ import { useTranslation } from "react-i18next";
 import { platform } from "@tauri-apps/plugin-os";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  checkAccessibilityPermission,
   checkMicrophonePermission,
-  requestAccessibilityPermission,
   requestMicrophonePermission,
 } from "tauri-plugin-macos-permissions-api";
 import { notify } from "@/stores/noticeStore";
@@ -34,9 +32,8 @@ const MAX_POLLING_ERRORS = 3;
 // No answer seen this long after asking: offer the button again.
 const WAITING_TIMEOUT_MS = 15_000;
 
-/** macOS's answers: `[accessibility, microphone]`. */
-const readMac = () =>
-  Promise.all([checkAccessibilityPermission(), checkMicrophonePermission()]);
+/** Non-admin macOS fork: only check Microphone permission (no Accessibility). */
+const readMacMicrophone = () => checkMicrophonePermission();
 
 const currentPlatform = (): PermissionPlatform => {
   const p = platform();
@@ -64,7 +61,7 @@ export const usePermissions = (preview: boolean): Permissions => {
   const isMacOS = os === "macos";
   const isWindows = os === "windows";
   const allGranted = isMacOS
-    ? accessibility === "granted" && microphone === "granted"
+    ? microphone === "granted"
     : isWindows
       ? microphone === "granted"
       : true;
@@ -74,12 +71,9 @@ export const usePermissions = (preview: boolean): Permissions => {
     return !status.supported || status.overall_access !== "denied";
   }, []);
 
-  const initializeAfterAccessibility = () =>
-    Promise.all([
-      commands.initializeEnigo(),
-      commands.initializeShortcuts(),
-    ]).catch((e) => {
-      console.warn("Failed to initialize after permission grant:", e);
+  const initializeShortcutsOnly = () =>
+    commands.initializeShortcuts().catch((e) => {
+      console.warn("Failed to initialize shortcuts:", e);
     });
 
   const stopPolling = () => {
@@ -96,7 +90,7 @@ export const usePermissions = (preview: boolean): Permissions => {
   // The first check: decides whether the Permissions screen is part of the flow.
   useEffect(() => {
     if (preview) {
-      setAccessibility(isMacOS ? "needed" : "granted");
+      setAccessibility("granted");
       setMicrophone(os === "other" ? "granted" : "needed");
       setNeeded(os !== "other");
       return;
@@ -108,17 +102,17 @@ export const usePermissions = (preview: boolean): Permissions => {
     }
     const check = async () => {
       if (isMacOS) {
+        // Non-admin macOS fork: Accessibility is never required.
+        setAccessibility("granted");
+        await initializeShortcutsOnly();
         try {
-          const [acc, mic] = await readMac();
-          if (acc) await initializeAfterAccessibility();
-          setAccessibility(acc ? "granted" : "needed");
+          const mic = await readMacMicrophone();
           setMicrophone(mic ? "granted" : "needed");
-          setNeeded(!(acc && mic));
-          if (acc && mic) await onAllGranted();
+          setNeeded(!mic);
+          if (mic) await onAllGranted();
         } catch (error) {
           console.error("Failed to check macOS permissions:", error);
           notify({ title: t("onboarding.permissions.errors.checkFailed") });
-          setAccessibility("needed");
           setMicrophone("needed");
           setNeeded(true);
         }
@@ -153,13 +147,9 @@ export const usePermissions = (preview: boolean): Permissions => {
           errorCountRef.current = 0;
           return;
         }
-        const [acc, mic] = await readMac();
-        setAccessibility((prev) => {
-          if (acc && prev !== "granted") initializeAfterAccessibility();
-          return acc ? "granted" : prev;
-        });
+        const mic = await readMacMicrophone();
         setMicrophone((prev) => (mic ? "granted" : prev));
-        if (acc && mic) {
+        if (mic) {
           stopPolling();
           await onAllGranted();
         }
@@ -188,10 +178,7 @@ export const usePermissions = (preview: boolean): Permissions => {
         return;
       }
       if (!isMacOS) return;
-      const [acc, mic] = await readMac();
-      setAccessibility((prev) =>
-        prev === "waiting" ? (acc ? "granted" : "needed") : prev,
-      );
+      const mic = await readMacMicrophone();
       setMicrophone((prev) =>
         prev === "waiting" ? (mic ? "granted" : "needed") : prev,
       );
@@ -200,7 +187,7 @@ export const usePermissions = (preview: boolean): Permissions => {
     }
   }, [hasWindowsMicrophoneAccess, isMacOS, isWindows]);
 
-  const waiting = microphone === "waiting" || accessibility === "waiting";
+  const waiting = microphone === "waiting";
   useEffect(() => {
     if (preview || !waiting) return;
     const unlisten = getCurrentWindow().onFocusChanged(({ payload }) => {
@@ -217,15 +204,8 @@ export const usePermissions = (preview: boolean): Permissions => {
   }, [preview, waiting, recheckWaiting]);
 
   const requestAccessibility = async () => {
-    if (preview) return;
-    try {
-      await requestAccessibilityPermission();
-      setAccessibility("waiting");
-      startPolling();
-    } catch (error) {
-      console.error("Failed to request accessibility permission:", error);
-      notify({ title: t("onboarding.permissions.errors.requestFailed") });
-    }
+    // Non-admin macOS fork: Accessibility permission is not used.
+    setAccessibility("granted");
   };
 
   const requestMicrophone = async () => {
